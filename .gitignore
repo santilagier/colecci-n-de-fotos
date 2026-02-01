@@ -17,6 +17,9 @@ yarn.lock
 .env.test.local
 .env.production.local
 
+# Development config (contains sensitive keys)
+js/dev-config.js
+
 # Firebase
 backend/config/serviceAccountKey.json
 *.firebase.json
@@ -82,4 +85,5 @@ test-results/
 # Misc
 *.orig
 .cache/
+
 

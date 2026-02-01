@@ -202,3 +202,6 @@ Tu configuración está completa si:
 - Verifica las URLs de redirección en Google Cloud Console
 - Asegúrate de que el Client ID y Secret son correctos
 
+
+
+

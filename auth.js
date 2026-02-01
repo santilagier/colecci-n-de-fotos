@@ -18,17 +18,245 @@ let authInitialized = false;
 // ==========================================
 
 document.addEventListener('DOMContentLoaded', () => {
+    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    
+    if (isLocal) {
+        console.log('🚧 LOCALHOST: Checking for existing session...');
+        
+        // On localhost, try to use existing session first
+        checkAndInitializeLocalhost();
+        return; 
+    }
+    
     initializeAuth();
 });
+
+/**
+ * Check for session on localhost and initialize appropriately
+ */
+async function checkAndInitializeLocalhost() {
+    const loginScreen = document.getElementById('login-screen');
+    const appContainer = document.getElementById('app-container');
+    
+    // Wait a moment for dev-config.js to load
+    await new Promise(resolve => setTimeout(resolve, 300));
+    
+    // Check if dev mode is configured (just need USER_ID since RLS is disabled)
+    const hasDevConfig = window.DEV_USER_ID && window.DEV_USER_ID !== 'PEGA_TU_USER_ID_AQUI';
+    
+    if (hasDevConfig) {
+        console.log('🔧 DEV MODE: Config found, skipping login');
+        console.log('🔧 DEV MODE: Using user ID:', window.DEV_USER_ID.substring(0, 8) + '...');
+        
+        // Show app directly
+        if (loginScreen) loginScreen.style.display = 'none';
+        if (appContainer) appContainer.style.display = 'flex';
+        initializeAppWhenReady();
+        return;
+    }
+    
+    // No dev config - wait for Supabase client
+    let attempts = 0;
+    while (typeof window.supabaseClient === 'undefined' && attempts < 10) {
+        await new Promise(resolve => setTimeout(resolve, 200));
+        attempts++;
+    }
+    
+    if (typeof window.supabaseClient === 'undefined') {
+        console.log('❌ Supabase client not available, showing app with mock data');
+        if (loginScreen) loginScreen.style.display = 'none';
+        if (appContainer) appContainer.style.display = 'flex';
+        initializeAppWhenReady();
+        return;
+    }
+    
+    try {
+        const supabase = window.supabaseClient;
+        
+        // Setup auth state listener for localhost
+        supabase.auth.onAuthStateChange((event, session) => {
+            console.log('👤 LOCALHOST Auth State Change:', event, session ? session.user.email : 'No session');
+            
+            if (event === 'SIGNED_IN' && session) {
+                currentUser = session.user;
+                console.log('✅ LOCALHOST: Logged in as:', session.user.email);
+                if (loginScreen) loginScreen.style.display = 'none';
+                if (appContainer) appContainer.style.display = 'flex';
+                initializeAppWhenReady();
+            } else if (event === 'SIGNED_OUT') {
+                console.log('👋 LOCALHOST: Signed out');
+                currentUser = null;
+                if (loginScreen) loginScreen.style.display = 'flex';
+                if (appContainer) appContainer.style.display = 'none';
+                window.location.reload();
+            }
+        });
+
+        const { data: { session }, error } = await supabase.auth.getSession();
+        
+        if (session && session.user) {
+            console.log('✅ LOCALHOST: Found session for:', session.user.email);
+            currentUser = session.user;
+            
+            // Show app with real data
+            if (loginScreen) loginScreen.style.display = 'none';
+            if (appContainer) appContainer.style.display = 'flex';
+            initializeAppWhenReady();
+        } else {
+            console.log('ℹ️ LOCALHOST: No session and no dev config');
+            
+            // Check URL for login callback
+            const hashParams = new URLSearchParams(window.location.hash.substring(1));
+            const queryParams = new URLSearchParams(window.location.search);
+            
+            if (hashParams.get('access_token') || queryParams.get('code')) {
+                console.log('🔄 LOCALHOST: Processing login callback...');
+                // Let Supabase handle the callback
+                if (loginScreen) loginScreen.style.display = 'flex';
+                if (appContainer) appContainer.style.display = 'none';
+                
+                // Listener already set up above
+            } else {
+                // Show login screen with option to skip
+                console.log('📱 LOCALHOST: Showing login screen (configure dev-config.js for auto-login)');
+                showLoginWithSkipOption();
+            }
+        }
+    } catch (error) {
+        console.error('Error checking localhost session:', error);
+        // Fallback: show app with mock data
+        if (loginScreen) loginScreen.style.display = 'none';
+        if (appContainer) appContainer.style.display = 'flex';
+        initializeAppWhenReady();
+    }
+}
+
+/**
+ * Show login screen with a "Skip" option for localhost development
+ */
+function showLoginWithSkipOption() {
+    const loginScreen = document.getElementById('login-screen');
+    const appContainer = document.getElementById('app-container');
+    
+    if (loginScreen) loginScreen.style.display = 'flex';
+    if (appContainer) appContainer.style.display = 'none';
+    
+    // Add skip button if not already present
+    if (!document.getElementById('skip-login-btn')) {
+        const loginForm = document.querySelector('.login-form');
+        if (loginForm) {
+            // Add session import option
+            const importDiv = document.createElement('div');
+            importDiv.style.cssText = 'margin-top: 20px; padding: 15px; background: #f0f9ff; border-radius: 12px; border: 1px solid #bae6fd;';
+            importDiv.innerHTML = `
+                <p style="margin: 0 0 10px 0; font-size: 13px; color: #0369a1; font-weight: 600;">🔗 Importar sesión desde Vercel:</p>
+                <input type="text" id="session-token-input" placeholder="Pega tu token aquí" style="width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 8px; margin-bottom: 10px; box-sizing: border-box; font-size: 13px;">
+                <button type="button" id="import-session-btn" style="width: 100%; padding: 10px; background: #0ea5e9; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 13px;">Importar Sesión</button>
+                <p style="margin: 10px 0 0 0; font-size: 11px; color: #666;">
+                    Abre Vercel → DevTools (F12) → Console → escribe:<br>
+                    <code style="background: #e5e7eb; padding: 2px 5px; border-radius: 4px; font-size: 10px;">copy(JSON.stringify(localStorage))</code>
+                </p>
+            `;
+            loginForm.appendChild(importDiv);
+            
+            // Import session button handler
+            setTimeout(() => {
+                const importBtn = document.getElementById('import-session-btn');
+                const tokenInput = document.getElementById('session-token-input');
+                if (importBtn && tokenInput) {
+                    importBtn.onclick = async () => {
+                        const token = tokenInput.value.trim();
+                        if (!token) {
+                            alert('Por favor pega el token primero');
+                            return;
+                        }
+                        try {
+                            const data = JSON.parse(token);
+                            // Copy Supabase auth keys
+                            Object.keys(data).forEach(key => {
+                                if (key.includes('supabase') || key.includes('sb-')) {
+                                    localStorage.setItem(key, data[key]);
+                                }
+                            });
+                            alert('✅ Sesión importada! Recargando...');
+                            window.location.reload();
+                        } catch (e) {
+                            alert('❌ Error: Token inválido. Asegúrate de copiar todo el JSON.');
+                            console.error(e);
+                        }
+                    };
+                }
+            }, 100);
+            
+            // Skip button
+            const skipBtn = document.createElement('button');
+            skipBtn.id = 'skip-login-btn';
+            skipBtn.type = 'button';
+            skipBtn.className = 'skip-login-btn';
+            skipBtn.innerHTML = '⚡ Continuar sin login (datos de prueba)';
+            skipBtn.style.cssText = `
+                margin-top: 15px;
+                padding: 12px 24px;
+                background: transparent;
+                border: 2px dashed #ccc;
+                border-radius: 12px;
+                color: #888;
+                cursor: pointer;
+                font-size: 14px;
+                width: 100%;
+                transition: all 0.2s;
+            `;
+            skipBtn.onmouseover = () => {
+                skipBtn.style.borderColor = '#aaa';
+                skipBtn.style.color = '#666';
+            };
+            skipBtn.onmouseout = () => {
+                skipBtn.style.borderColor = '#ccc';
+                skipBtn.style.color = '#888';
+            };
+            skipBtn.onclick = () => {
+                console.log('🚧 LOCALHOST: Skipping login, using mock data');
+                if (loginScreen) loginScreen.style.display = 'none';
+                if (appContainer) appContainer.style.display = 'flex';
+                initializeAppWhenReady();
+            };
+            loginForm.appendChild(skipBtn);
+        }
+    }
+    
+    setupLoginListeners();
+}
+
+/**
+ * Initialize app when ready
+ */
+function initializeAppWhenReady() {
+    if (typeof initializeApp !== 'function') {
+        setTimeout(initializeAppWhenReady, 100);
+        return;
+    }
+    
+    if (!window.appInitialized) {
+        window.appInitialized = true;
+        initializeApp();
+    }
+}
 
 /**
  * Initialize Supabase Auth and check current session
  */
 async function initializeAuth() {
-    // Wait for Supabase to be available
+    console.log('🔄 Initializing Auth...');
+    
+    // Check if supabaseClient exists
     if (typeof window.supabaseClient === 'undefined') {
-        console.warn('Supabase not ready, retrying...');
-        setTimeout(initializeAuth, 100);
+        console.warn('Supabase client not found, waiting...');
+        // Only wait if supabase global exists (script loaded), otherwise fail
+        if (typeof window.supabase === 'undefined') {
+             // Let the check in supabase-config.js handle the UI error
+             return;
+        }
+        setTimeout(initializeAuth, 500);
         return;
     }
 
@@ -36,8 +264,14 @@ async function initializeAuth() {
 
     // Listen for auth state changes
     supabase.auth.onAuthStateChange((event, session) => {
-        console.log('Auth state changed:', event);
+        console.log('👤 Auth State Change:', event, session ? session.user.email : 'No session');
         
+        // DEV MODE: Ignore sign out in local
+        if ((window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') && event === 'SIGNED_OUT') {
+            console.log('🚧 DEV MODE: Ignoring sign out');
+            return;
+        }
+
         if (event === 'SIGNED_IN' && session) {
             currentUser = session.user;
             showApp();
@@ -49,24 +283,41 @@ async function initializeAuth() {
         }
     });
 
-    // Check if there's an existing session
+    // Check existing session
+    // DEV MODE BYPASS: If localhost, force login
+    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+        console.log('🚧 DEV MODE: Bypassing login for localhost');
+        showApp();
+        return;
+    }
+
     try {
         const { data: { session }, error } = await supabase.auth.getSession();
         
         if (error) {
-            console.error('Error getting session:', error);
+            console.error('Session check error:', error);
+            // Don't show error to user, just show login
             showLogin();
             return;
         }
 
         if (session) {
+            console.log('✅ Session found for:', session.user.email);
             currentUser = session.user;
             showApp();
         } else {
+            console.log('ℹ️ No active session, showing login.');
             showLogin();
+            
+            // Check if we are handling a callback error from URL
+            const params = new URLSearchParams(window.location.search);
+            const errorDesc = params.get('error_description');
+            if (errorDesc) {
+                showLoginMessage(`Error de inicio de sesión: ${errorDesc}`, 'error');
+            }
         }
     } catch (error) {
-        console.error('Error initializing auth:', error);
+        console.error('Critical Auth Init Error:', error);
         showLogin();
     }
 
@@ -134,21 +385,32 @@ function initializeAppIfReady() {
  * Setup event listeners for login form
  */
 function setupLoginListeners() {
+    console.log('Setting up login listeners');
     const magicLinkBtn = document.getElementById('magic-link-btn');
     const googleLoginBtn = document.getElementById('google-login-btn');
     const emailInput = document.getElementById('login-email');
     
     if (magicLinkBtn) {
-        magicLinkBtn.onclick = handleMagicLink;
+        console.log('Magic Link button found');
+        magicLinkBtn.onclick = (e) => {
+            e.preventDefault(); // Prevent form submission if inside a form
+            handleMagicLink();
+        };
+    } else {
+        console.error('Magic Link button NOT found');
     }
     
     if (googleLoginBtn) {
-        googleLoginBtn.onclick = handleGoogleLogin;
+        googleLoginBtn.onclick = (e) => {
+            e.preventDefault();
+            handleGoogleLogin();
+        };
     }
     
     if (emailInput) {
         emailInput.onkeypress = (e) => {
             if (e.key === 'Enter') {
+                e.preventDefault();
                 handleMagicLink();
             }
         };
@@ -180,6 +442,7 @@ async function handleMagicLink() {
     try {
         const supabase = window.supabaseClient;
         
+        console.log('Sending magic link to:', email);
         const { error } = await supabase.auth.signInWithOtp({
             email: email,
             options: {
@@ -192,6 +455,7 @@ async function handleMagicLink() {
             throw error;
         }
         
+        console.log('Magic link sent successfully');
         showLoginMessage('¡Magic link enviado! Revisa tu email (y la carpeta de spam)', 'success');
         
         // Reset button after delay
@@ -199,6 +463,7 @@ async function handleMagicLink() {
         
     } catch (error) {
         console.error('Error sending magic link:', error);
+        alert('Error: ' + error.message); // Fallback alert
         showLoginMessage('Error: ' + (error.message || 'No se pudo enviar el email'), 'error');
         resetMagicLinkButton(btn);
     }
@@ -386,15 +651,15 @@ function showLoginMessage(message, type) {
  * Setup logout button listener (called from app.js)
  */
 function setupLogoutListener() {
-    const logoutBtn = document.getElementById('logout-btn');
+    const logoutBtns = document.querySelectorAll('#logout-btn, #settings-logout-btn');
     
-    if (logoutBtn) {
-        logoutBtn.onclick = async () => {
+    logoutBtns.forEach(btn => {
+        btn.onclick = async () => {
             if (confirm('¿Estás seguro de que quieres cerrar sesión?')) {
                 await logout();
             }
         };
-    }
+    });
 }
 
 // ==========================================

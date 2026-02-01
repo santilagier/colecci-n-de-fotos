@@ -493,3 +493,6 @@ Con estos cambios, el proyecto estará listo para escalar y mantener a largo pla
 **Revisión:** v1.0  
 **Próxima revisión:** Marzo 2026
 
+
+
+
