@@ -13,7 +13,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700&family=Fredoka:wght@400;600&display=swap" rel="stylesheet">
     
-    <link rel="stylesheet" href="styles.css?v=53">
+    <!-- Instagram-inspired design -->
+    <link rel="stylesheet" href="instagram-styles.css?v=3">
 </head>
 <body>
     <!-- Login Screen -->
@@ -293,7 +294,7 @@
         </div>
 
         <!-- Upload Progress Modal -->
-            <div id="upload-progress-modal" class="modal">
+        <div id="upload-progress-modal" class="modal">
             <div class="modal-content upload-progress-content">
                 <div class="modal-header">
                     <h2>📤 Subiendo Fotos</h2>
@@ -308,6 +309,19 @@
                     </div>
                 </div>
                 <div class="upload-progress-photos" id="upload-progress-photos"></div>
+                <div id="upload-errors-container" class="upload-errors-container" style="display: none;">
+                    <div class="upload-errors-header">
+                        <strong>⚠️ Errores durante la subida:</strong>
+                    </div>
+                    <div id="upload-errors-list" class="upload-errors-list"></div>
+                    <button id="retry-failed-uploads-btn" class="retry-upload-btn" style="display: none;">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                            <path d="M3 3v5h5"></path>
+                        </svg>
+                        Reintentar subidas fallidas
+                    </button>
+                </div>
             </div>
         </div>
 
@@ -596,21 +610,6 @@
             </div>
         </div>
 
-        <!-- Stats -->
-        <div class="stats">
-            <div class="stat-item">
-                <span class="stat-number" id="total-photos">0</span>
-                <span class="stat-label">Fotos</span>
-            </div>
-            <div class="stat-item">
-                <span class="stat-number" id="total-locations">0</span>
-                <span class="stat-label">Ciudades</span>
-            </div>
-            <div class="stat-item">
-                <span class="stat-number" id="total-countries">0</span>
-                <span class="stat-label">Países</span>
-            </div>
-        </div>
 
         <!-- Notification Toast -->
         <div id="toast" class="toast"></div>

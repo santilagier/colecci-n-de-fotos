@@ -16,10 +16,26 @@ class UIManager {
         this.touchEndX = 0;
         this.childBirthDate = null;
         this.imageCache = new Map();
+        
+        // Photo viewer zoom state
+        this.currentZoom = 1;
+        this.minZoom = 1;
+        this.maxZoom = 3;
+        this.lastPinchDistance = 0;
+        this.isZooming = false;
+        
+        // Infinite scroll state
+        this.timelinePhotos = [];
+        this.timelineRenderedCount = 0;
+        this.timelineBatchSize = 20; // Load 20 photos at a time
+        this.isLoadingMore = false;
+        this.scrollObserver = null;
+        
         this.setupModalListeners();
         this.setupConfirmationModal();
         this.setupPhotoViewer();
         this.setupLazyLoading();
+        this.setupInfiniteScroll();
         this.loadSettings();
     }
 
@@ -95,6 +111,114 @@ class UIManager {
 
     clearImageCache() {
         this.imageCache.clear();
+    }
+
+    // ==========================================
+    // INFINITE SCROLL
+    // ==========================================
+
+    setupInfiniteScroll() {
+        // Setup IntersectionObserver for infinite scroll
+        if ('IntersectionObserver' in window) {
+            this.scrollObserver = new IntersectionObserver((entries) => {
+                entries.forEach(entry => {
+                    if (entry.isIntersecting && !this.isLoadingMore) {
+                        this.loadMoreTimelinePhotos();
+                    }
+                });
+            }, {
+                rootMargin: '200px 0px', // Start loading 200px before reaching the bottom
+                threshold: 0.1
+            });
+        }
+    }
+
+    loadMoreTimelinePhotos() {
+        if (this.isLoadingMore) return;
+        if (this.timelineRenderedCount >= this.timelinePhotos.length) return;
+
+        this.isLoadingMore = true;
+        const feed = document.getElementById('timeline-feed');
+        if (!feed) {
+            this.isLoadingMore = false;
+            return;
+        }
+
+        // Remove loading indicator if exists
+        const existingLoader = feed.querySelector('.timeline-loading');
+        if (existingLoader) {
+            existingLoader.remove();
+        }
+
+        // Show skeleton loaders
+        this.showSkeletonLoaders(feed, 5);
+
+        // Simulate loading delay for smooth UX (remove in production if not needed)
+        setTimeout(() => {
+            const nextBatch = this.timelinePhotos.slice(
+                this.timelineRenderedCount,
+                this.timelineRenderedCount + this.timelineBatchSize
+            );
+
+            if (nextBatch.length === 0) {
+                this.isLoadingMore = false;
+                return;
+            }
+
+            // Remove skeleton loaders
+            const skeletons = feed.querySelectorAll('.timeline-skeleton');
+            skeletons.forEach(s => s.remove());
+
+            // Render next batch
+            this.renderTimelineBatch(nextBatch, feed);
+
+            this.timelineRenderedCount += nextBatch.length;
+
+            // Setup observer for next batch if more photos exist
+            if (this.timelineRenderedCount < this.timelinePhotos.length) {
+                this.setupScrollTrigger(feed);
+            } else {
+                // All photos loaded
+                const loadingIndicator = feed.querySelector('.timeline-loading');
+                if (loadingIndicator) loadingIndicator.remove();
+            }
+
+            this.isLoadingMore = false;
+        }, 300); // Small delay for smooth animation
+    }
+
+    setupScrollTrigger(feed) {
+        // Create a sentinel element at the bottom for infinite scroll
+        let sentinel = feed.querySelector('.scroll-sentinel');
+        if (!sentinel) {
+            sentinel = document.createElement('div');
+            sentinel.className = 'scroll-sentinel';
+            sentinel.style.height = '1px';
+            sentinel.style.visibility = 'hidden';
+            feed.appendChild(sentinel);
+        }
+
+        if (this.scrollObserver) {
+            this.scrollObserver.observe(sentinel);
+        }
+    }
+
+    showSkeletonLoaders(container, count = 5) {
+        for (let i = 0; i < count; i++) {
+            const skeleton = document.createElement('div');
+            skeleton.className = 'timeline-skeleton';
+            skeleton.innerHTML = `
+                <div class="skeleton-header">
+                    <div class="skeleton-line skeleton-line-short"></div>
+                    <div class="skeleton-line skeleton-line-medium"></div>
+                </div>
+                <div class="skeleton-photo"></div>
+                <div class="skeleton-footer">
+                    <div class="skeleton-line skeleton-line-long"></div>
+                </div>
+            `;
+            container.appendChild(skeleton);
+        }
     }
 
     // ==========================================
@@ -366,17 +490,108 @@ class UIManager {
             if (e.key === 'ArrowRight') this.showNextPhoto();
         });
 
-        // Touch/Swipe support
+        // Touch/Swipe/Zoom support
         const container = document.getElementById('photo-viewer-container');
-        if (container) {
+        const img = document.getElementById('photo-viewer-image');
+        
+        if (container && img) {
+            // Single touch for swipe
             container.addEventListener('touchstart', (e) => {
-                this.touchStartX = e.changedTouches[0].screenX;
+                if (e.touches.length === 1) {
+                    this.touchStartX = e.changedTouches[0].screenX;
+                    this.isZooming = false;
+                } else if (e.touches.length === 2) {
+                    // Pinch zoom start
+                    this.isZooming = true;
+                    const touch1 = e.touches[0];
+                    const touch2 = e.touches[1];
+                    this.lastPinchDistance = Math.hypot(
+                        touch2.clientX - touch1.clientX,
+                        touch2.clientY - touch1.clientY
+                    );
+                }
             }, { passive: true });
 
+            container.addEventListener('touchmove', (e) => {
+                if (e.touches.length === 2 && this.isZooming) {
+                    // Pinch zoom
+                    e.preventDefault();
+                    const touch1 = e.touches[0];
+                    const touch2 = e.touches[1];
+                    const distance = Math.hypot(
+                        touch2.clientX - touch1.clientX,
+                        touch2.clientY - touch1.clientY
+                    );
+                    
+                    if (this.lastPinchDistance > 0) {
+                        const scale = distance / this.lastPinchDistance;
+                        this.currentZoom = Math.max(
+                            this.minZoom,
+                            Math.min(this.maxZoom, this.currentZoom * scale)
+                        );
+                        img.style.transform = `scale(${this.currentZoom})`;
+                        img.classList.toggle('zoomed', this.currentZoom > 1);
+                    }
+                    this.lastPinchDistance = distance;
+                }
+            }, { passive: false });
+
             container.addEventListener('touchend', (e) => {
-                this.touchEndX = e.changedTouches[0].screenX;
-                this.handleSwipe();
+                if (e.changedTouches.length === 1 && !this.isZooming) {
+                    this.touchEndX = e.changedTouches[0].screenX;
+                    this.handleSwipe();
+                }
+                if (e.touches.length < 2) {
+                    this.isZooming = false;
+                    this.lastPinchDistance = 0;
+                }
             }, { passive: true });
+
+            // Double tap to zoom
+            let lastTap = 0;
+            container.addEventListener('touchend', (e) => {
+                if (e.touches.length === 0) {
+                    const currentTime = new Date().getTime();
+                    const tapLength = currentTime - lastTap;
+                    if (tapLength < 300 && tapLength > 0) {
+                        // Double tap detected
+                        if (this.currentZoom === 1) {
+                            this.currentZoom = 2;
+                        } else {
+                            this.currentZoom = 1;
+                        }
+                        img.style.transform = `scale(${this.currentZoom})`;
+                        img.classList.toggle('zoomed', this.currentZoom > 1);
+                        e.preventDefault();
+                    }
+                    lastTap = currentTime;
+                }
+            }, { passive: false });
+
+            // Mouse wheel zoom (desktop)
+            container.addEventListener('wheel', (e) => {
+                if (viewer.classList.contains('active')) {
+                    e.preventDefault();
+                    const delta = e.deltaY > 0 ? 0.9 : 1.1;
+                    this.currentZoom = Math.max(
+                        this.minZoom,
+                        Math.min(this.maxZoom, this.currentZoom * delta)
+                    );
+                    img.style.transform = `scale(${this.currentZoom})`;
+                    img.classList.toggle('zoomed', this.currentZoom > 1);
+                }
+            }, { passive: false });
+
+            // Double click to zoom (desktop)
+            container.addEventListener('dblclick', (e) => {
+                if (this.currentZoom === 1) {
+                    this.currentZoom = 2;
+                } else {
+                    this.currentZoom = 1;
+                }
+                img.style.transform = `scale(${this.currentZoom})`;
+                img.classList.toggle('zoomed', this.currentZoom > 1);
+            });
         }
 
         // Favorite button
@@ -670,7 +885,13 @@ class UIManager {
 
         // Update image
         const img = document.getElementById('photo-viewer-image');
-        if (img) img.src = photo.url;
+        if (img) {
+            img.src = photo.url;
+            // Reset zoom when changing photos
+            img.style.transform = 'scale(1)';
+            img.classList.remove('zoomed');
+            this.currentZoom = 1;
+        }
 
         // Update counter
         const current = document.getElementById('photo-viewer-current');
@@ -896,9 +1117,36 @@ class UIManager {
             return dateB - dateA;
         });
 
+        // Store sorted photos for infinite scroll
+        this.timelinePhotos = sortedPhotos;
+        this.timelineRenderedCount = 0;
+
+        // Show initial skeleton loaders
+        this.showSkeletonLoaders(feed, 5);
+
+        // Render first batch immediately
+        setTimeout(() => {
+            const skeletons = feed.querySelectorAll('.timeline-skeleton');
+            skeletons.forEach(s => s.remove());
+
+            const firstBatch = sortedPhotos.slice(0, this.timelineBatchSize);
+            this.renderTimelineBatch(firstBatch, feed, true);
+            this.timelineRenderedCount = firstBatch.length;
+
+            // Setup infinite scroll if more photos exist
+            if (sortedPhotos.length > this.timelineBatchSize) {
+                this.setupScrollTrigger(feed);
+            }
+
+            // Preload first few images for faster initial render
+            this.preloadImages(firstBatch, 5);
+        }, 200); // Small delay for skeleton animation
+    }
+
+    renderTimelineBatch(photos, feed, isFirstBatch = false) {
         // Group photos by month/year
         const groups = {};
-        sortedPhotos.forEach((photo, index) => {
+        photos.forEach((photo, index) => {
             const date = this.parseDate(photo.date);
             let groupKey = 'Sin fecha';
             
@@ -911,20 +1159,33 @@ class UIManager {
             if (!groups[groupKey]) {
                 groups[groupKey] = [];
             }
-            groups[groupKey].push({ ...photo, originalIndex: index });
+            groups[groupKey].push({ ...photo, originalIndex: this.timelinePhotos.indexOf(photo) });
         });
 
         // Render grouped timeline
         Object.entries(groups).forEach(([groupName, groupPhotos]) => {
-            // Group header
-            const groupHeader = document.createElement('div');
-            groupHeader.className = 'timeline-group-header';
-            groupHeader.innerHTML = `
-                <span class="timeline-group-date">${groupName}</span>
-                <span class="timeline-group-line"></span>
-                <span class="timeline-group-count">${groupPhotos.length} foto${groupPhotos.length !== 1 ? 's' : ''}</span>
-            `;
-            feed.appendChild(groupHeader);
+            // Check if group header already exists (for subsequent batches)
+            let groupHeader = feed.querySelector(`[data-group="${groupName}"]`);
+            
+            if (!groupHeader) {
+                // Group header
+                groupHeader = document.createElement('div');
+                groupHeader.className = 'timeline-group-header';
+                groupHeader.dataset.group = groupName;
+                groupHeader.innerHTML = `
+                    <span class="timeline-group-date">${groupName}</span>
+                    <span class="timeline-group-line"></span>
+                    <span class="timeline-group-count">${groupPhotos.length} foto${groupPhotos.length !== 1 ? 's' : ''}</span>
+                `;
+                feed.appendChild(groupHeader);
+            } else {
+                // Update count if group already exists
+                const countEl = groupHeader.querySelector('.timeline-group-count');
+                if (countEl) {
+                    const currentCount = parseInt(countEl.textContent) || 0;
+                    countEl.textContent = `${currentCount + groupPhotos.length} foto${(currentCount + groupPhotos.length) !== 1 ? 's' : ''}`;
+                }
+            }
 
             // Photos in group
             groupPhotos.forEach(photo => {
@@ -980,7 +1241,7 @@ class UIManager {
                     favBtn.addEventListener('click', (e) => {
                         e.stopPropagation();
                         const photoId = favBtn.dataset.photoId;
-                        const targetPhoto = photos.find(p => p.id === photoId);
+                        const targetPhoto = this.timelinePhotos.find(p => p.id === photoId);
                         if (targetPhoto) {
                             targetPhoto.isFavorite = !targetPhoto.isFavorite;
                             dataManager.updatePhoto(photoId, { isFavorite: targetPhoto.isFavorite });
@@ -999,9 +1260,6 @@ class UIManager {
                 }
             });
         });
-
-        // Preload first few images for faster initial render
-        this.preloadImages(photos, 5);
     }
 
     // ==========================================
@@ -1969,6 +2227,96 @@ class UIManager {
             modal.classList.add('show');
             document.body.style.overflow = 'hidden';
     }
+
+    // ==========================================
+    // PHOTO DOWNLOAD (UNIFIED)
+    // ==========================================
+
+    /**
+     * Download a single photo to the user's device
+     * Handles both local URLs and Supabase signed URLs
+     * @param {Object} photo - Photo object with url, storagePath, etc.
+     * @returns {Promise<void>}
+     */
+    async downloadPhoto(photo) {
+        try {
+            if (!photo) {
+                this.showToast('Error: Foto no encontrada', 'error');
+                return;
+            }
+
+            this.showToast('📥 Descargando foto...', 'info');
+
+            // Get the photo URL (handles signed URLs from Supabase)
+            let photoUrl = photo.url;
+            
+            // If photo has storagePath, try to get signed URL from Supabase
+            if (photo.storagePath && window.supabaseClient) {
+                try {
+                    const { data, error } = await window.supabaseClient.storage
+                        .from('photos')
+                        .createSignedUrl(photo.storagePath, 3600); // 1 hour expiry
+                    
+                    if (!error && data) {
+                        photoUrl = data.signedUrl;
+                    }
+                } catch (err) {
+                    console.warn('Could not get signed URL, using original URL:', err);
+                }
+            }
+
+            // Fetch the image as a blob
+            const response = await fetch(photoUrl);
+            if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status}`);
+            }
+            
+            const blob = await response.blob();
+            
+            // Create a temporary link element
+            const downloadUrl = window.URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = downloadUrl;
+            
+            // Generate filename (sanitize illegal characters)
+            const date = this.parseDate(photo.date) || new Date();
+            const dateStr = date.toISOString().split('T')[0];
+            const cityStr = (photo.city || photo.location || 'photo')
+                .replace(/[^a-z0-9]/gi, '_')
+                .substring(0, 30); // Limit length
+            const filename = `viajes-fran_${cityStr}_${dateStr}.jpg`;
+            
+            link.download = filename;
+            
+            // Trigger download
+            document.body.appendChild(link);
+            link.click();
+            
+            // Cleanup
+            setTimeout(() => {
+                document.body.removeChild(link);
+                window.URL.revokeObjectURL(downloadUrl);
+            }, 100);
+            
+            this.showToast('✅ Foto descargada', 'success');
+            
+        } catch (error) {
+            console.error('Error downloading photo:', error);
+            this.showToast('❌ Error al descargar la foto', 'error');
+        }
+    }
 }
 
 export const uiManager = new UIManager();
+
+// Export download function globally for backward compatibility
+window.downloadPhoto = (photo) => {
+    if (typeof photo === 'string') {
+        // Legacy support: if called with (url, filename), create photo object
+        const url = photo;
+        const filename = arguments[1] || 'photo.jpg';
+        const photoObj = { url, date: new Date().toISOString().split('T')[0] };
+        return uiManager.downloadPhoto(photoObj);
+    }
+    return uiManager.downloadPhoto(photo);
+};

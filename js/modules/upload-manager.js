@@ -47,8 +47,56 @@ class UploadManager {
         // Store original files with EXIF data before processing
         this.originalFilesWithEXIF = new Map();
         
+        // Failed uploads tracking for retry
+        this.failedUploads = [];
+        
+        // Auto-sync system
+        this.setupAutoSync();
+        
         this.setupPhotoSourceModal();
         this.setupPhotoEditor();
+    }
+    
+    /**
+     * Setup automatic sync when connection returns
+     */
+    setupAutoSync() {
+        // Sync all pending photos when connection is restored
+        window.addEventListener('online', async () => {
+            console.log('🌐 Connection restored, checking for pending syncs...');
+            await this.syncAllPendingPhotos();
+        });
+        
+        // Also try to sync on initialization if online
+        if (navigator.onLine) {
+            // Delay to ensure app is fully loaded
+            setTimeout(() => {
+                this.syncAllPendingPhotos();
+            }, 2000);
+        }
+    }
+    
+    /**
+     * Sync all photos that need synchronization
+     */
+    async syncAllPendingPhotos() {
+        const photos = dataManager.getPhotos();
+        const pendingPhotos = photos.filter(p => p.needsSync && !p.dbId);
+        
+        if (pendingPhotos.length === 0) {
+            return;
+        }
+        
+        console.log(`🔄 Found ${pendingPhotos.length} photos pending sync`);
+        uiManager.showToast(`Sincronizando ${pendingPhotos.length} foto${pendingPhotos.length > 1 ? 's' : ''}...`, 'info');
+        
+        // Note: We can't sync photos that were saved locally without the original file
+        // This is a limitation - in a production app, we'd store files in IndexedDB
+        // For now, we'll show a message
+        if (pendingPhotos.length > 0) {
+            console.warn('⚠️ Some photos need sync but original files are not available');
+            uiManager.showToast('Algunas fotos guardadas localmente necesitan ser subidas manualmente', 'warning');
+        }
     }
 
     // ==========================================
@@ -902,6 +950,79 @@ class UploadManager {
         if (progressFill) progressFill.style.width = '0%';
         if (progressText) progressText.textContent = 'Preparando...';
         if (progressPhotos) progressPhotos.innerHTML = '';
+        
+        // Hide errors container
+        const errorsContainer = document.getElementById('upload-errors-container');
+        if (errorsContainer) {
+            errorsContainer.style.display = 'none';
+        }
+    }
+    
+    /**
+     * Show upload errors in the progress modal
+     * @param {Array} errors - Array of error objects
+     */
+    showUploadErrors(errors) {
+        const errorsContainer = document.getElementById('upload-errors-container');
+        const errorsList = document.getElementById('upload-errors-list');
+        const retryBtn = document.getElementById('retry-failed-uploads-btn');
+        
+        if (!errorsContainer || !errorsList) return;
+        
+        errorsContainer.style.display = 'block';
+        errorsList.innerHTML = '';
+        
+        errors.forEach((error, index) => {
+            const errorItem = document.createElement('div');
+            errorItem.className = 'upload-error-item';
+            errorItem.innerHTML = `
+                <span class="error-file-name">${error.fileName}</span>
+                <span class="error-message">${error.error}</span>
+            `;
+            errorsList.appendChild(errorItem);
+        });
+        
+        // Show retry button if there are failed uploads with files
+        if (retryBtn && this.failedUploads.some(e => e.file)) {
+            retryBtn.style.display = 'flex';
+            retryBtn.onclick = () => this.retryFailedUploads();
+        }
+    }
+    
+    /**
+     * Retry failed uploads
+     */
+    async retryFailedUploads() {
+        if (this.failedUploads.length === 0) return;
+        
+        const filesToRetry = this.failedUploads
+            .filter(e => e.file)
+            .map(e => e.file);
+        
+        if (filesToRetry.length === 0) {
+            uiManager.showToast('No hay archivos disponibles para reintentar', 'warning');
+            return;
+        }
+        
+        console.log(`🔄 Reintentando ${filesToRetry.length} subidas fallidas...`);
+        uiManager.showToast(`Reintentando ${filesToRetry.length} foto${filesToRetry.length > 1 ? 's' : ''}...`, 'info');
+        
+        // Clear failed uploads
+        this.failedUploads = [];
+        
+        // Hide errors container
+        const errorsContainer = document.getElementById('upload-errors-container');
+        if (errorsContainer) {
+            errorsContainer.style.display = 'none';
+        }
+        
+        // Retry uploads
+        this.showUploadProgressModal(filesToRetry.length);
+        await this.processFiles(filesToRetry);
+        
+        setTimeout(() => {
+            this.closeUploadProgressModal();
+        }, 500);
     }
 
     /**
@@ -1038,15 +1159,32 @@ class UploadManager {
     }
 
     async processPhotoUpload() {
-        const files = this.pendingFiles;
+        // FIX: Filter to only process selected photos if any are selected
+        // If no photos are selected, process all (backward compatibility)
+        let filesToProcess;
+        if (this.selectedPhotos.size > 0 && this.selectedPhotos.size < this.pendingFiles.length) {
+            // Only process selected photos
+            filesToProcess = Array.from(this.selectedPhotos)
+                .sort((a, b) => a - b) // Sort indices ascending
+                .map(index => this.pendingFiles[index])
+                .filter(file => file !== undefined); // Safety check
+            console.log(`📸 Processing ${filesToProcess.length} selected photos out of ${this.pendingFiles.length}`);
+        } else {
+            // Process all photos (either all selected or none selected)
+            filesToProcess = this.pendingFiles;
+        }
+        
         this.closeUploadConfirmationModal();
         
-        if (files.length === 0) return;
+        if (filesToProcess.length === 0) {
+            uiManager.showToast('No hay fotos seleccionadas para subir', 'info');
+            return;
+        }
         
         // Show progress modal
-        this.showUploadProgressModal(files.length);
+        this.showUploadProgressModal(filesToProcess.length);
         
-        await this.processFiles(files);
+        await this.processFiles(filesToProcess);
         
         // Close progress modal after a short delay
         setTimeout(() => {
@@ -1058,6 +1196,8 @@ class UploadManager {
         let processedCount = 0;
         let gpsCount = 0;
         let uploadedToCloud = 0;
+        const errors = []; // Track errors for better reporting
+        this.failedUploads = []; // Reset failed uploads for this batch
         
         this.photosWithoutGPSQueue = [];
         
@@ -1118,11 +1258,11 @@ class UploadManager {
                             uploadedToCloud++;
                         } else {
                             // Fallback to local storage
-                            this.addPhotoLocally(photoData);
+                            this.addPhotoLocally(photoData, fileToProcess);
                         }
                     } else {
                         // No session, save locally only
-                        this.addPhotoLocally(photoData);
+                        this.addPhotoLocally(photoData, fileToProcess);
                     }
                     
                     // Get location name asynchronously
@@ -1137,27 +1277,58 @@ class UploadManager {
                 processedCount++;
                 
             } catch (error) {
-                console.error("Error processing file:", error);
-                processedCount++;
+                console.error(`❌ Error processing file ${file.name}:`, error);
+                const errorInfo = {
+                    fileName: file.name,
+                    file: file,
+                    error: error.message || 'Error desconocido',
+                    photoData: null // Will be set if we got that far
+                };
+                errors.push(errorInfo);
+                this.failedUploads.push(errorInfo);
+                // NO incrementar processedCount si falla
             }
+        }
+        
+        // Show errors if any
+        if (this.failedUploads.length > 0) {
+            this.showUploadErrors(this.failedUploads);
         }
         
         // Final progress update
         this.updateUploadProgress(files.length, files.length, 'Completado');
         
-        let message = `Procesadas ${processedCount} fotos. ${gpsCount} con GPS.`;
-        if (hasSession && uploadedToCloud > 0) {
-            message += ` ${uploadedToCloud} subidas a la nube.`;
-        } else if (!hasSession && processedCount > 0) {
-            message += ' Guardadas localmente.';
+        // Build comprehensive message
+        let message = `✅ ${processedCount} de ${files.length} fotos procesadas`;
+        if (gpsCount > 0) {
+            message += `. ${gpsCount} con GPS`;
         }
-        uiManager.showToast(message, 'success');
+        if (hasSession && uploadedToCloud > 0) {
+            message += `. ${uploadedToCloud} subidas a la nube`;
+        } else if (!hasSession && processedCount > 0) {
+            message += '. Guardadas localmente';
+        }
+        
+        // Show errors if any
+        if (errors.length > 0) {
+            message += `. ⚠️ ${errors.length} error${errors.length > 1 ? 'es' : ''}`;
+            console.warn('Errores durante el procesamiento:', errors);
+            
+            // Show detailed error message after success message
+            setTimeout(() => {
+                const errorDetails = errors.slice(0, 3).map(e => e.fileName).join(', ');
+                const more = errors.length > 3 ? ` y ${errors.length - 3} más` : '';
+                uiManager.showToast(`Error en: ${errorDetails}${more}`, 'error');
+            }, 2500);
+        }
+        
+        uiManager.showToast(message, errors.length > 0 ? 'warning' : 'success');
         
         // Show info message if not logged in
         if (!hasSession && processedCount > 0) {
             setTimeout(() => {
                 uiManager.showToast('💡 Inicia sesión para sincronizar tus fotos en la nube', 'info');
-            }, 2000);
+            }, errors.length > 0 ? 5000 : 2000);
         }
         
         if (this.photosWithoutGPSQueue.length > 0) {
@@ -1237,14 +1408,94 @@ class UploadManager {
     /**
      * Add photo to local storage only (no cloud)
      * @param {Object} photoData - Photo data
+     * @param {File} file - Original file for later sync (optional)
      */
-    addPhotoLocally(photoData) {
+    addPhotoLocally(photoData, file = null) {
         const photo = {
             ...photoData,
-            id: photoData.id || Date.now() + Math.random()
+            id: photoData.id || Date.now() + Math.random(),
+            needsSync: true, // Mark for automatic sync when connection returns
+            localFile: file ? {
+                name: file.name,
+                type: file.type,
+                size: file.size,
+                lastModified: file.lastModified
+            } : null
         };
         dataManager.addPhoto(photo);
         mapManager.addPhotoToMap(photo);
+        
+        // Store file reference for later sync if available
+        if (file) {
+            const fileKey = `pending_sync_${photo.id}`;
+            // Store file in IndexedDB or keep reference
+            // For now, we'll try to sync immediately when connection is available
+            this.scheduleSyncWhenOnline(photo, file);
+        }
+    }
+    
+    /**
+     * Schedule photo sync when connection becomes available
+     * @param {Object} photo - Photo data
+     * @param {File} file - Original file
+     */
+    scheduleSyncWhenOnline(photo, file) {
+        // Check if online now
+        if (navigator.onLine) {
+            // Try to sync immediately
+            this.syncPendingPhoto(photo, file).catch(err => {
+                console.warn('Immediate sync failed, will retry when online:', err);
+            });
+        }
+        
+        // Listen for online event
+        const onlineHandler = async () => {
+            console.log('🌐 Connection restored, syncing pending photos...');
+            await this.syncPendingPhoto(photo, file);
+            window.removeEventListener('online', onlineHandler);
+        };
+        
+        window.addEventListener('online', onlineHandler);
+    }
+    
+    /**
+     * Sync a pending photo to cloud
+     * @param {Object} photo - Photo data
+     * @param {File} file - Original file
+     */
+    async syncPendingPhoto(photo, file) {
+        try {
+            const hasSession = await supabaseSync.hasRealSession();
+            if (!hasSession) {
+                console.log('No session available for sync');
+                return;
+            }
+            
+            // Check if already synced
+            if (photo.dbId) {
+                console.log(`Photo ${photo.id} already synced`);
+                return;
+            }
+            
+            console.log(`🔄 Syncing photo ${photo.id} to cloud...`);
+            const cloudPhoto = await supabaseSync.uploadPhotoToSupabase(file, photo);
+            
+            if (cloudPhoto && cloudPhoto.dbId) {
+                // Update local photo with cloud data
+                photo.dbId = cloudPhoto.dbId;
+                photo.storagePath = cloudPhoto.storagePath;
+                photo.url = cloudPhoto.url; // Use cloud URL
+                photo.needsSync = false;
+                
+                // Update in data manager
+                dataManager.savePhotosToLocalStorage();
+                uiManager.showToast('Foto sincronizada con la nube', 'success');
+                console.log(`✅ Photo ${photo.id} synced successfully`);
+            }
+        } catch (error) {
+            console.error('Error syncing photo:', error);
+            // Will retry on next online event
+        }
     }
 
     /**
@@ -1426,10 +1677,10 @@ class UploadManager {
                 dataManager.addPhoto(cloudPhoto);
                 mapManager.addPhotoToMap(cloudPhoto);
             } else {
-                this.addPhotoLocally(photo);
+                this.addPhotoLocally(photo, photo.file);
             }
         } else {
-            this.addPhotoLocally(photo);
+            this.addPhotoLocally(photo, photo.file || null);
         }
         
         // Remove from queue and process next
@@ -1446,7 +1697,8 @@ class UploadManager {
     skipCurrentPhoto() {
         if (this.currentPhotoWithoutGPS) {
             // Add with default/null location
-            this.addPhotoLocally(this.currentPhotoWithoutGPS);
+            const file = this.currentPhotoWithoutGPS.file || null;
+            this.addPhotoLocally(this.currentPhotoWithoutGPS, file);
         }
         
         this.photosWithoutGPSQueue.shift();

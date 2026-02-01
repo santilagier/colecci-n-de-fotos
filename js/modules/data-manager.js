@@ -108,49 +108,6 @@ class DataManager {
         return true;
     }
 
-    deletePhotos(photoIds) {
-        if (!Array.isArray(photoIds) || photoIds.length === 0) return;
-
-        const idsToRemove = new Set(photoIds);
-        
-        // Find photos to delete to get their storage paths
-        const photosToDelete = this.photos.filter(p => idsToRemove.has(p.id));
-        
-        // Update local state
-        this.photos = this.photos.filter(p => !idsToRemove.has(p.id));
-        this.processGroups();
-        this.savePhotosToLocalStorage();
-        this.notifyListeners();
-
-        // Delete from Supabase in background
-        photosToDelete.forEach(photo => {
-            if (photo.dbId) {
-                supabaseSync.deletePhotoFromSupabase(photo.dbId, photo.storagePath)
-                    .catch(err => console.error('Error deleting from Supabase:', err));
-            }
-        });
-    }
-
-    deleteAllPhotos() {
-        const photosToDelete = [...this.photos];
-        
-        // Clear local state
-        this.photos = [];
-        this.syncedPhotoIds = new Set();
-        this.cityGroups = {};
-        this.locationGroups = {};
-        this.savePhotosToLocalStorage();
-        this.notifyListeners();
-
-        // Delete from Supabase
-        photosToDelete.forEach(photo => {
-            if (photo.dbId) {
-                supabaseSync.deletePhotoFromSupabase(photo.dbId, photo.storagePath)
-                    .catch(err => console.error('Error deleting from Supabase:', err));
-            }
-        });
-    }
-
     updatePhoto(photoId, updates) {
         const photo = this.photos.find(p => p.id === photoId);
         if (!photo) return false;
