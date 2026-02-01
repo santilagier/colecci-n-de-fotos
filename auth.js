@@ -25,34 +25,21 @@ document.addEventListener('DOMContentLoaded', () => {
  * Initialize Supabase Auth and check current session
  */
 async function initializeAuth() {
-    // Wait for Supabase to be available
-    if (typeof window.supabaseClient === 'undefined') {
-        console.warn('Supabase not ready, retrying...');
-        setTimeout(initializeAuth, 100);
-        return;
-    }
-
-    const supabase = window.supabaseClient;
-
-    // Listen for auth state changes
-    supabase.auth.onAuthStateChange((event, session) => {
-        console.log('Auth state changed:', event);
-        
-        if (event === 'SIGNED_IN' && session) {
-            currentUser = session.user;
-            showApp();
-        } else if (event === 'SIGNED_OUT') {
-            currentUser = null;
-            showLogin();
-        } else if (event === 'TOKEN_REFRESHED' && session) {
-            currentUser = session.user;
-        }
-    });
-
-    // Check if there's an existing session
     try {
+        console.log('🔐 Initializing Supabase Authentication...');
+
+        // Use the correct global client instance
+        const supabase = window.supabaseClient;
+
+        if (!supabase) {
+            console.error('Supabase client not initialized');
+            showLogin();
+            return;
+        }
+
+        // Check if we have an existing session
         const { data: { session }, error } = await supabase.auth.getSession();
-        
+
         if (error) {
             console.error('Error getting session:', error);
             showLogin();
@@ -60,17 +47,43 @@ async function initializeAuth() {
         }
 
         if (session) {
-            currentUser = session.user;
+            // User is logged in
+            currentUser = {
+                id: session.user.id,
+                email: session.user.email,
+                ...session.user.user_metadata
+            };
+
+            console.log('✅ User authenticated:', currentUser.email);
             showApp();
         } else {
+            // No session, show login
+            console.log('ℹ️ No active session, showing login');
             showLogin();
         }
+
+        // Listen for auth state changes
+        supabase.auth.onAuthStateChange((event, session) => {
+            console.log('Auth state changed:', event);
+
+            if (event === 'SIGNED_IN' && session) {
+                currentUser = {
+                    id: session.user.id,
+                    email: session.user.email,
+                    ...session.user.user_metadata
+                };
+                showApp();
+            } else if (event === 'SIGNED_OUT') {
+                currentUser = null;
+                showLogin();
+            }
+        });
+
+        authInitialized = true;
     } catch (error) {
         console.error('Error initializing auth:', error);
         showLogin();
     }
-
-    authInitialized = true;
 }
 
 // ==========================================
@@ -83,10 +96,10 @@ async function initializeAuth() {
 function showLogin() {
     const loginScreen = document.getElementById('login-screen');
     const appContainer = document.getElementById('app-container');
-    
+
     if (loginScreen) loginScreen.style.display = 'flex';
     if (appContainer) appContainer.style.display = 'none';
-    
+
     setupLoginListeners();
 }
 
@@ -96,10 +109,10 @@ function showLogin() {
 function showApp() {
     const loginScreen = document.getElementById('login-screen');
     const appContainer = document.getElementById('app-container');
-    
+
     if (loginScreen) loginScreen.style.display = 'none';
     if (appContainer) appContainer.style.display = 'flex';
-    
+
     // Initialize app with delay to ensure scripts are loaded
     setTimeout(initializeAppIfReady, 100);
 }
@@ -113,15 +126,15 @@ function initializeAppIfReady() {
         setTimeout(initializeAppIfReady, 100);
         return;
     }
-    
+
     if (!window.appInitialized) {
         window.appInitialized = true;
-        
+
         // Clear app state first
         if (typeof clearAppState === 'function') {
             clearAppState();
         }
-        
+
         initializeApp();
     }
 }
@@ -137,15 +150,15 @@ function setupLoginListeners() {
     const magicLinkBtn = document.getElementById('magic-link-btn');
     const googleLoginBtn = document.getElementById('google-login-btn');
     const emailInput = document.getElementById('login-email');
-    
+
     if (magicLinkBtn) {
         magicLinkBtn.onclick = handleMagicLink;
     }
-    
+
     if (googleLoginBtn) {
         googleLoginBtn.onclick = handleGoogleLogin;
     }
-    
+
     if (emailInput) {
         emailInput.onkeypress = (e) => {
             if (e.key === 'Enter') {
@@ -161,25 +174,25 @@ function setupLoginListeners() {
 async function handleMagicLink() {
     const emailInput = document.getElementById('login-email');
     const btn = document.getElementById('magic-link-btn');
-    
+
     if (!emailInput) return;
-    
+
     const email = emailInput.value.trim();
-    
+
     if (!email || !isValidEmail(email)) {
         showLoginMessage('Por favor ingresa un email válido', 'error');
         return;
     }
-    
+
     // Disable button and show loading
     if (btn) {
         btn.disabled = true;
         btn.textContent = 'Enviando...';
     }
-    
+
     try {
         const supabase = window.supabaseClient;
-        
+
         const { error } = await supabase.auth.signInWithOtp({
             email: email,
             options: {
@@ -187,16 +200,16 @@ async function handleMagicLink() {
                 emailRedirectTo: window.location.origin + window.location.pathname
             }
         });
-        
+
         if (error) {
             throw error;
         }
-        
+
         showLoginMessage('¡Magic link enviado! Revisa tu email (y la carpeta de spam)', 'success');
-        
+
         // Reset button after delay
         setTimeout(() => resetMagicLinkButton(btn), 3000);
-        
+
     } catch (error) {
         console.error('Error sending magic link:', error);
         showLoginMessage('Error: ' + (error.message || 'No se pudo enviar el email'), 'error');
@@ -209,7 +222,7 @@ async function handleMagicLink() {
  */
 function resetMagicLinkButton(btn) {
     if (!btn) return;
-    
+
     btn.disabled = false;
     btn.innerHTML = `
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -225,29 +238,29 @@ function resetMagicLinkButton(btn) {
  */
 async function handleGoogleLogin() {
     const btn = document.getElementById('google-login-btn');
-    
+
     if (btn) {
         btn.disabled = true;
         btn.innerHTML = '<span>Conectando...</span>';
     }
-    
+
     try {
         const supabase = window.supabaseClient;
-        
+
         const { error } = await supabase.auth.signInWithOAuth({
             provider: 'google',
             options: {
                 redirectTo: window.location.origin + window.location.pathname
             }
         });
-        
+
         if (error) {
             throw error;
         }
-        
+
         // User will be redirected to Google, then back to the app
         // Auth state change listener will handle the rest
-        
+
     } catch (error) {
         console.error('Error with Google login:', error);
         showLoginMessage('Error: ' + (error.message || 'No se pudo iniciar sesión con Google'), 'error');
@@ -260,7 +273,7 @@ async function handleGoogleLogin() {
  */
 function resetGoogleButton(btn) {
     if (!btn) return;
-    
+
     btn.disabled = false;
     btn.innerHTML = `
         <svg width="20" height="20" viewBox="0 0 24 24">
@@ -283,30 +296,30 @@ function resetGoogleButton(btn) {
 async function logout() {
     try {
         const supabase = window.supabaseClient;
-        
+
         // Clear app state before logging out
         if (typeof clearAppState === 'function') {
             clearAppState();
         }
-        
+
         const { error } = await supabase.auth.signOut();
-        
+
         if (error) {
             console.error('Error signing out:', error);
         }
-        
+
         currentUser = null;
         showLogin();
-        
+
         // Clear login form
         const emailInput = document.getElementById('login-email');
         if (emailInput) emailInput.value = '';
-        
+
         showLoginMessage('', '');
-        
+
         // Reset app initialization flag
         window.appInitialized = false;
-        
+
     } catch (error) {
         console.error('Error during logout:', error);
     }
@@ -370,10 +383,10 @@ function isValidEmail(email) {
 function showLoginMessage(message, type) {
     const messageDiv = document.getElementById('login-message');
     if (!messageDiv) return;
-    
+
     messageDiv.textContent = message;
     messageDiv.className = `login-message ${type}`;
-    
+
     if (message) {
         setTimeout(() => {
             messageDiv.textContent = '';
@@ -387,7 +400,7 @@ function showLoginMessage(message, type) {
  */
 function setupLogoutListener() {
     const logoutBtn = document.getElementById('logout-btn');
-    
+
     if (logoutBtn) {
         logoutBtn.onclick = async () => {
             if (confirm('¿Estás seguro de que quieres cerrar sesión?')) {
