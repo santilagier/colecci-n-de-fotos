@@ -2,7 +2,7 @@
  * ==========================================
  * SUPABASE CONFIGURATION
  * ==========================================
- * 
+ *
  * INSTRUCCIONES PARA CONFIGURAR:
  * 1. Ve a https://supabase.com y crea una cuenta gratuita
  * 2. Crea un nuevo proyecto
@@ -14,8 +14,14 @@
 // ✅ Configuración del proyecto Supabase de Viajes Fran
 // En desarrollo, estos valores vienen de js/dev-config.js
 // En producción, deben ser inyectados o configurados en el build
-const SUPABASE_URL = window.SUPABASE_URL || 'TU_SUPABASE_URL_AQUI';
-const SUPABASE_ANON_KEY = window.SUPABASE_ANON_KEY || 'TU_SUPABASE_ANON_KEY_AQUI';
+const SUPABASE_URL = window.SUPABASE_URL || 'https://yjpmcifypvtiakqkeayo.supabase.co';
+const SUPABASE_ANON_KEY = window.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlqcG1jaWZ5cHZ0aWFrcWtlYXlvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjY4NjM3MjAsImV4cCI6MjA4MjQzOTcyMH0.s0ijeJZVpmlKrPOHTjgGbuIH-O3vaIPoVJYNIBccemk';
+
+// Validar configuración
+if (SUPABASE_URL === 'TU_SUPABASE_URL_AQUI' || SUPABASE_ANON_KEY === 'TU_SUPABASE_ANON_KEY_AQUI') {
+  console.error('⚠️ ERROR: Debes configurar SUPABASE_URL y SUPABASE_ANON_KEY en js/supabase-config.js');
+  console.error('📖 Sigue las instrucciones en SUPABASE_SETUP.md');
+}
 
 // Verificación de seguridad de carga
 if (typeof window.supabase === 'undefined') {
@@ -39,4 +45,3 @@ if (typeof window.supabase === 'undefined') {
         console.error('Error creando cliente Supabase:', e);
     }
 }
-
