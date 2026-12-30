@@ -87,3 +87,6 @@ test-results/
 .cache/
 
 
+
+# Clon anidado del mismo repo (no versionar)
+/colecci-n-de-fotos/
