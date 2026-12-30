@@ -27,9 +27,14 @@ async function initializeApp() {
     setupGlobalEventListeners();
     
     // Setup logout listener (restored from auth.js)
-    if (window.setupLogoutListener) {
-        window.setupLogoutListener();
-    }
+    // Wait a bit to ensure DOM is ready
+    setTimeout(() => {
+        if (window.setupLogoutListener) {
+            window.setupLogoutListener();
+        } else {
+            console.warn('⚠️ setupLogoutListener not available');
+        }
+    }, 100);
 
     // Load saved photos (async - tries Supabase first, then localStorage)
     await dataManager.loadSavedPhotos();

@@ -2197,20 +2197,36 @@ class UIManager {
             };
         }
 
-        // Setup logout button handler
+        // Setup logout button handler (use the centralized logout function from auth.js)
         const logoutBtn = document.getElementById('logout-btn');
         if (logoutBtn) {
-            logoutBtn.onclick = async () => {
-                if (window.supabaseClient) {
-                    try {
-                        await window.supabaseClient.auth.signOut();
-                        window.location.reload();
-                    } catch (err) {
-                        console.error('Logout error:', err);
-                        this.showToast('Error al cerrar sesión', 'error');
+            // Remove any existing listener
+            const newLogoutBtn = logoutBtn.cloneNode(true);
+            logoutBtn.parentNode.replaceChild(newLogoutBtn, logoutBtn);
+            
+            newLogoutBtn.onclick = async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                
+                // Use the centralized logout function from auth.js
+                if (window.logout) {
+                    if (confirm('¿Estás seguro de que quieres cerrar sesión?')) {
+                        await window.logout();
                     }
                 } else {
-                    window.location.reload();
+                    // Fallback if auth.js logout not available
+                    console.warn('⚠️ window.logout not available, using fallback');
+                    if (window.supabaseClient) {
+                        try {
+                            await window.supabaseClient.auth.signOut();
+                            window.location.reload();
+                        } catch (err) {
+                            console.error('Logout error:', err);
+                            this.showToast('Error al cerrar sesión', 'error');
+                        }
+                    } else {
+                        window.location.reload();
+                    }
                 }
             };
         }
@@ -2226,6 +2242,14 @@ class UIManager {
 
             modal.classList.add('show');
             document.body.style.overflow = 'hidden';
+            
+            // Ensure logout button is set up (in case it was dynamically created)
+            if (window.setupLogoutOnSettingsOpen) {
+                window.setupLogoutOnSettingsOpen();
+            }
+            if (window.setupLogoutListener) {
+                window.setupLogoutListener();
+            }
     }
 
     // ==========================================

@@ -131,18 +131,22 @@ class SupabaseSync {
                 .order('created_at', { ascending: false });
 
             if (error) {
-                console.error('Error fetching photos:', error);
+                console.error('❌ Error fetching photos from Supabase:', error);
+                console.error('   Error code:', error.code);
+                console.error('   Error message:', error.message);
+                console.error('   Error details:', error.details);
                 return [];
             }
 
             console.log(`📷 Fetched ${data?.length || 0} photos from Supabase`);
 
             // Transform DB records to app format
+            // Bucket is public, so we can use permanent public URLs
+            const supabaseUrl = window.SUPABASE_URL || 'https://yjpmcifypvtiakqkeayo.supabase.co';
             const photos = (data || []).map((record) => {
-                // Use storage path directly as URL (will need public bucket or signed URL later)
-                // For now, construct a public URL
+                // Generate permanent public URL (bucket is public, so URLs never expire)
                 const photoUrl = record.storage_path 
-                    ? `https://yjpmcifypvtiakqkeayo.supabase.co/storage/v1/object/public/photos/${record.storage_path}`
+                    ? `${supabaseUrl}/storage/v1/object/public/photos/${record.storage_path}`
                     : null;
 
                 return {
@@ -167,6 +171,7 @@ class SupabaseSync {
                 };
             });
 
+            console.log(`✅ Generated permanent public URLs for ${photos.length} photos`);
             return photos;
 
         } catch (error) {
@@ -246,6 +251,9 @@ class SupabaseSync {
 
             if (uploadError) {
                 console.error('❌ Storage upload error:', uploadError);
+                console.error('   Error code:', uploadError.error || uploadError.statusCode);
+                console.error('   Error message:', uploadError.message);
+                console.error('   Storage path attempted:', storagePath);
                 return null;
             }
 
@@ -274,21 +282,31 @@ class SupabaseSync {
 
             if (insertError) {
                 console.error('❌ Database insert error:', insertError);
+                console.error('   Error code:', insertError.code);
+                console.error('   Error message:', insertError.message);
+                console.error('   Error details:', insertError.details);
+                console.error('   Data attempted:', dbRecord);
                 // Try to clean up the uploaded file
-                await supabase.storage.from('photos').remove([storagePath]);
+                try {
+                    await supabase.storage.from('photos').remove([storagePath]);
+                    console.log('   ✅ Cleaned up uploaded file');
+                } catch (cleanupError) {
+                    console.warn('   ⚠️ Could not clean up file:', cleanupError);
+                }
                 return null;
             }
 
             console.log('✅ Photo metadata saved to DB:', insertData.id);
 
-            // 4. Get signed URL for immediate display
-            const signedUrl = await this.getSignedUrl(storagePath);
+            // 4. Generate permanent public URL (bucket is public, so URLs never expire)
+            const supabaseUrl = window.SUPABASE_URL || 'https://yjpmcifypvtiakqkeayo.supabase.co';
+            const publicUrl = `${supabaseUrl}/storage/v1/object/public/photos/${storagePath}`;
 
             // 5. Return the complete photo object
             return {
                 id: insertData.id,
                 dbId: insertData.id,
-                url: signedUrl || storagePath,
+                url: publicUrl,
                 lat: insertData.lat,
                 lon: insertData.lon,
                 date: insertData.date,

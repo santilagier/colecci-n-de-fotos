@@ -5,9 +5,10 @@
 -- Run this in your Supabase SQL Editor
 
 -- Create storage bucket for photos (if it doesn't exist)
+-- Bucket is PUBLIC so we can use permanent URLs, but RLS policies protect access
 INSERT INTO storage.buckets (id, name, public)
-VALUES ('photos', 'photos', false)
-ON CONFLICT (id) DO NOTHING;
+VALUES ('photos', 'photos', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
 
 -- Drop existing policies if they exist
 DROP POLICY IF EXISTS "Users can upload their own photos" ON storage.objects;

@@ -291,15 +291,36 @@ async function initializeAuth() {
             console.log('✅ User authenticated:', currentUser.email);
             showApp();
         } else {
-            // No session, show login
-            console.log('ℹ️ No active session, showing login');
-            showLogin();
+            // No session, but check if we're handling a magic link callback
+            const urlParams = new URLSearchParams(window.location.search);
+            const hashParams = new URLSearchParams(window.location.hash.substring(1));
             
-            // Check if we are handling a callback error from URL
-            const params = new URLSearchParams(window.location.search);
-            const errorDesc = params.get('error_description');
+            // Check for magic link callback tokens
+            const hasAccessToken = hashParams.get('access_token') || urlParams.get('access_token');
+            const hasCode = urlParams.get('code');
+            const errorDesc = urlParams.get('error_description') || hashParams.get('error_description');
+            
             if (errorDesc) {
+                console.error('❌ Login error from callback:', errorDesc);
+                showLogin();
                 showLoginMessage(`Error de inicio de sesión: ${errorDesc}`, 'error');
+                // Clean URL
+                window.history.replaceState({}, document.title, window.location.pathname);
+            } else if (hasAccessToken || hasCode) {
+                // Magic link callback detected - wait for Supabase to process it
+                console.log('🔄 Magic link callback detected, processing...');
+                showLogin();
+                showLoginMessage('Procesando inicio de sesión...', 'success');
+                
+                // Supabase will automatically process the token via onAuthStateChange
+                // Clean URL after a short delay to let Supabase process
+                setTimeout(() => {
+                    window.history.replaceState({}, document.title, window.location.pathname);
+                }, 2000);
+            } else {
+                // No session, show login
+                console.log('ℹ️ No active session, showing login');
+                showLogin();
             }
         }
 
@@ -319,6 +340,15 @@ async function initializeAuth() {
                     email: session.user.email,
                     ...session.user.user_metadata
                 };
+                console.log('✅ Login successful:', currentUser.email);
+                
+                // Clean URL if it has callback parameters
+                const urlParams = new URLSearchParams(window.location.search);
+                const hashParams = new URLSearchParams(window.location.hash.substring(1));
+                if (urlParams.get('access_token') || urlParams.get('code') || hashParams.get('access_token')) {
+                    window.history.replaceState({}, document.title, window.location.pathname);
+                }
+                
                 showApp();
             } else if (event === 'SIGNED_OUT') {
                 currentUser = null;
@@ -455,14 +485,74 @@ async function handleMagicLink() {
     }
 
     try {
-        const supabase = window.supabaseClient;
+        // Wait for Supabase client to be available
+        let supabase = window.supabaseClient;
         
-        console.log('Sending magic link to:', email);
+        // Debug: Check what's available
+        console.log('🔍 Checking Supabase availability...');
+        console.log('   window.supabase:', typeof window.supabase);
+        console.log('   window.supabaseClient:', typeof window.supabaseClient);
+        
+        if (!supabase) {
+            console.log('⏳ Supabase client not ready, waiting...');
+            
+            // Try to create client if window.supabase exists but client doesn't
+            if (typeof window.supabase !== 'undefined' && typeof window.supabase.createClient === 'function') {
+                console.log('🔧 Attempting to create Supabase client...');
+                try {
+                    // Use window.SUPABASE_URL instead of declaring const again
+                    const supabaseUrl = window.SUPABASE_URL || 'https://yjpmcifypvtiakqkeayo.supabase.co';
+                    const supabaseKey = window.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlqcG1jaWZ5cHZ0aWFrcWtlYXlvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjY4NjM3MjAsImV4cCI6MjA4MjQzOTcyMH0.s0ijeJZVpmlKrPOHTjgGbuIH-O3vaIPoVJYNIBccemk';
+                    supabase = window.supabase.createClient(supabaseUrl, supabaseKey);
+                    window.supabaseClient = supabase;
+                    console.log('✅ Supabase client created on demand');
+                } catch (createError) {
+                    console.error('❌ Error creating client:', createError);
+                }
+            }
+            
+            // Wait up to 3 seconds for client to load
+            if (!supabase) {
+                for (let i = 0; i < 30; i++) {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    supabase = window.supabaseClient;
+                    if (supabase) {
+                        console.log('✅ Supabase client loaded after wait');
+                        break;
+                    }
+                }
+            }
+        }
+        
+        if (!supabase) {
+            console.error('❌ Supabase client still not available after waiting');
+            console.error('   window.supabase:', window.supabase);
+            console.error('   window.supabaseClient:', window.supabaseClient);
+            throw new Error('Supabase no está disponible. Verifica que el script de Supabase se haya cargado correctamente.');
+        }
+        
+        if (!supabase.auth) {
+            console.error('❌ Supabase client exists but auth is not available');
+            throw new Error('Supabase Auth no está disponible. Verifica la configuración.');
+        }
+        
+        console.log('✅ Supabase client ready, proceeding with magic link...');
+        
+        console.log('📧 Sending magic link to:', email);
+        
+        // Determine redirect URL based on current location
+        const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+        const redirectUrl = isLocalhost 
+            ? `http://${window.location.hostname}:${window.location.port || '3000'}${window.location.pathname}`
+            : window.location.origin + window.location.pathname;
+        
+        console.log('   Redirect URL:', redirectUrl);
+        
         const { error } = await supabase.auth.signInWithOtp({
             email: email,
             options: {
                 // Redirect to current page after clicking magic link
-                emailRedirectTo: window.location.origin + window.location.pathname
+                emailRedirectTo: redirectUrl
             }
         });
 
@@ -470,16 +560,50 @@ async function handleMagicLink() {
             throw error;
         }
         
-        console.log('Magic link sent successfully');
-        showLoginMessage('¡Magic link enviado! Revisa tu email (y la carpeta de spam)', 'success');
+        console.log('✅ Magic link sent successfully');
+        showLoginMessage('✅ ¡Magic link enviado! Revisa tu email (y la carpeta de spam). El enlace expira en 1 hora.', 'success');
+
+        // Show helpful message
+        const messageDiv = document.getElementById('login-message');
+        if (messageDiv) {
+            setTimeout(() => {
+                if (messageDiv.textContent.includes('Magic link enviado')) {
+                    messageDiv.innerHTML = `
+                        <div style="text-align: left;">
+                            <strong>✅ Magic link enviado</strong><br>
+                            <small style="color: #666;">
+                                1. Revisa tu email (y spam)<br>
+                                2. Haz clic en el enlace<br>
+                                3. Serás redirigido automáticamente
+                            </small>
+                        </div>
+                    `;
+                }
+            }, 2000);
+        }
 
         // Reset button after delay
-        setTimeout(() => resetMagicLinkButton(btn), 3000);
+        setTimeout(() => resetMagicLinkButton(btn), 5000);
 
     } catch (error) {
-        console.error('Error sending magic link:', error);
-        alert('Error: ' + error.message); // Fallback alert
-        showLoginMessage('Error: ' + (error.message || 'No se pudo enviar el email'), 'error');
+        console.error('❌ Error sending magic link:', error);
+        
+        let errorMessage = 'No se pudo enviar el email';
+        
+        if (error.message) {
+            errorMessage = error.message;
+        } else if (typeof error === 'string') {
+            errorMessage = error;
+        }
+        
+        // Show error to user
+        showLoginMessage('❌ Error: ' + errorMessage, 'error');
+        
+        // Also show alert for critical errors
+        if (errorMessage.includes('Supabase no está disponible') || errorMessage.includes('no está disponible')) {
+            alert('Error crítico: ' + errorMessage + '\n\nPor favor recarga la página.');
+        }
+        
         resetMagicLinkButton(btn);
     }
 }
@@ -562,21 +686,39 @@ function resetGoogleButton(btn) {
  */
 async function logout() {
     try {
+        console.log('🚪 Iniciando logout...');
+        
         const supabase = window.supabaseClient;
+
+        if (!supabase) {
+            console.warn('⚠️ No Supabase client, clearing local state only');
+            currentUser = null;
+            window.appInitialized = false;
+            showLogin();
+            return;
+        }
 
         // Clear app state before logging out
         if (typeof clearAppState === 'function') {
             clearAppState();
         }
 
+        // Sign out from Supabase
         const { error } = await supabase.auth.signOut();
 
         if (error) {
-            console.error('Error signing out:', error);
+            console.error('❌ Error signing out:', error);
+            // Even if there's an error, clear local state
+        } else {
+            console.log('✅ Logout exitoso');
         }
 
+        // Clear local state
         currentUser = null;
-        showLogin();
+        window.appInitialized = false;
+
+        // Clear localStorage (optional - you might want to keep some data)
+        // localStorage.clear();
 
         // Clear login form
         const emailInput = document.getElementById('login-email');
@@ -584,11 +726,18 @@ async function logout() {
 
         showLoginMessage('', '');
 
-        // Reset app initialization flag
-        window.appInitialized = false;
+        // Show login screen
+        showLogin();
+
+        // Force reload to ensure clean state (optional, but recommended)
+        // Uncomment if you want a full reload:
+        // window.location.reload();
 
     } catch (error) {
-        console.error('Error during logout:', error);
+        console.error('❌ Error during logout:', error);
+        // Even on error, try to show login
+        currentUser = null;
+        showLogin();
     }
 }
 
@@ -666,15 +815,51 @@ function showLoginMessage(message, type) {
  * Setup logout button listener (called from app.js)
  */
 function setupLogoutListener() {
-    const logoutBtns = document.querySelectorAll('#logout-btn, #settings-logout-btn');
+    console.log('🔧 Setting up logout listeners...');
     
-    logoutBtns.forEach(btn => {
-        btn.onclick = async () => {
+    // Find all logout buttons
+    const logoutBtns = document.querySelectorAll('#logout-btn, #settings-logout-btn, .logout-btn');
+    
+    console.log(`📌 Found ${logoutBtns.length} logout button(s)`);
+    
+    logoutBtns.forEach((btn, index) => {
+        console.log(`   Button ${index + 1}:`, btn.id || btn.className);
+        
+        // Remove any existing listeners to avoid duplicates
+        const newBtn = btn.cloneNode(true);
+        btn.parentNode.replaceChild(newBtn, btn);
+        
+        // Add click listener
+        newBtn.onclick = async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            
             if (confirm('¿Estás seguro de que quieres cerrar sesión?')) {
+                console.log('✅ Logout confirmado por usuario');
                 await logout();
+            } else {
+                console.log('❌ Logout cancelado por usuario');
             }
         };
     });
+    
+    // Also setup listener for dynamically created buttons (like in settings modal)
+    // This will be called when settings modal opens
+    if (typeof window.setupLogoutOnSettingsOpen === 'undefined') {
+        window.setupLogoutOnSettingsOpen = () => {
+            const settingsLogoutBtn = document.getElementById('logout-btn');
+            if (settingsLogoutBtn && !settingsLogoutBtn.hasAttribute('data-logout-setup')) {
+                settingsLogoutBtn.setAttribute('data-logout-setup', 'true');
+                settingsLogoutBtn.onclick = async (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (confirm('¿Estás seguro de que quieres cerrar sesión?')) {
+                        await logout();
+                    }
+                };
+            }
+        };
+    }
 }
 
 // ==========================================

@@ -293,16 +293,22 @@ class DataManager {
         this.isLoading = true;
         const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
         
-        // ⚡ FORCE MOCK DATA ON LOCALHOST (Temporary fix for UI development)
-        // This ensures we always see valid photos while designing, ignoring broken DB state
+        // ⚡ FORCE MOCK DATA ON LOCALHOST ONLY IF NO SESSION
+        // If user is logged in, try to load real data from Supabase
         if (isLocal) {
-            console.log('🚧 LOCALHOST: Forcing mock photos for UI development');
-            const mockPhotos = this.getMockPhotos();
-            this.photos = mockPhotos;
-            this.processGroups();
-            this.notifyListeners();
-            this.isLoading = false;
-            return mockPhotos;
+            // Check if we have a real session first
+            const hasSession = await supabaseSync.hasValidSession();
+            if (!hasSession) {
+                console.log('🚧 LOCALHOST: No session, using mock photos for UI development');
+                const mockPhotos = this.getMockPhotos();
+                this.photos = mockPhotos;
+                this.processGroups();
+                this.notifyListeners();
+                this.isLoading = false;
+                return mockPhotos;
+            } else {
+                console.log('🚧 LOCALHOST: Session found, will try to load real photos from Supabase');
+            }
         }
 
         try {
